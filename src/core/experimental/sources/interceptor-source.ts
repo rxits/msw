@@ -25,6 +25,12 @@ export class InterceptorSource extends NetworkSource {
 
   #frames: Map<string, HttpNetworkFrame>
 
+  #onRequest: (...args: HttpRequestEventMap['request']) => Promise<void>
+  #onResponse: (...args: HttpRequestEventMap['response']) => Promise<void>
+  #onWebSocketConnection: (
+    connection: WebSocketEventMap['connection'][0],
+  ) => Promise<void>
+
   constructor(options: InterceptorSourceOptions) {
     super()
 
@@ -33,18 +39,33 @@ export class InterceptorSource extends NetworkSource {
       interceptors: options.interceptors,
     })
     this.#frames = new Map()
+    this.#onRequest = this.#handleRequest.bind(this)
+    this.#onResponse = this.#handleResponse.bind(this)
+    this.#onWebSocketConnection = this.#handleWebSocketConnection.bind(this)
   }
 
   public enable(): void {
     this.#interceptor.apply()
 
     /**
+     * @note Remove the listeners added by a previous `enable` call before
+     * adding them again. This source can be a singleton shared by multiple
+     * consumers (e.g. several `setupServer` instances enabled at once), in
+     * which case each `enable` would otherwise add another set of listeners,
+     * producing duplicate network frames for every intercepted request.
+     * @see https://github.com/mswjs/msw/issues/2756
+     *
      * @todo @fixme BatchInterceptor infers event types but not listener types.
      */
     this.#interceptor
-      .on('request', this.#handleRequest.bind(this) as any)
-      .on('response', this.#handleResponse.bind(this) as any)
-      .on('connection', this.#handleWebSocketConnection.bind(this) as any)
+      .off('request', this.#onRequest as any)
+      .off('response', this.#onResponse as any)
+      .off('connection', this.#onWebSocketConnection as any)
+
+    this.#interceptor
+      .on('request', this.#onRequest as any)
+      .on('response', this.#onResponse as any)
+      .on('connection', this.#onWebSocketConnection as any)
   }
 
   public disable(): void {
